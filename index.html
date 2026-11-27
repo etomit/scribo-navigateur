@@ -1,0 +1,355 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Scribo navigateur</title>
+<style>
+  :root { --bg: #0f1420; --card: #171e2d; --text: #e6e9f0; --muted: #8e98ab; --accent: #e8b931; --border: #283247;
+          --ok: #34d399; --bad: #f87171; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.5 "Segoe UI", system-ui, sans-serif; }
+  main { max-width: 900px; margin: 0 auto; padding: 16px; }
+  h1 { font-size: 20px; margin: 4px 0 12px; } h1 span { color: var(--accent); }
+  .card { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 14px 16px; margin-bottom: 12px; }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  button { background: #243049; color: var(--text); border: 1px solid var(--border); border-radius: 8px; padding: 7px 12px;
+           font: inherit; cursor: pointer; } button:hover:not(:disabled) { border-color: var(--accent); }
+  button.primary { background: var(--accent); color: #111; border-color: var(--accent); font-weight: 600; }
+  button:disabled { opacity: .45; cursor: default; }
+  select { background: #0f1420; color: var(--text); border: 1px solid var(--border); border-radius: 8px; padding: 6px; font: inherit; }
+  .muted { color: var(--muted); } .small { font-size: 12px; }
+  .bar { height: 8px; background: #0f1420; border-radius: 4px; overflow: hidden; margin-top: 8px; }
+  .bar > div { height: 100%; width: 0; background: var(--accent); transition: width .3s; }
+  .vu { width: 160px; height: 8px; background: #0f1420; border-radius: 4px; overflow: hidden; }
+  .vu > div { height: 100%; width: 0; background: var(--ok); }
+  #out .seg { display: flex; gap: 10px; padding: 3px 0; } #out .t { color: var(--muted); font-variant-numeric: tabular-nums; min-width: 44px; }
+  .err { color: var(--bad); }
+</style>
+</head>
+<body>
+<main>
+  <h1><span>Scribo</span> navigateur — transcript d'entretien</h1>
+  <div id="gpu-warn" class="card" hidden style="border-color: var(--bad)"></div>
+
+  <div class="card">
+    <b>1. Source du son</b>
+    <div class="row" style="margin-top:8px">
+      <select id="source">
+        <option value="systeme">Son du PC (partage d'écran + « Partager l'audio du système »)</option>
+        <option value="fichier">Fichier audio (test)</option>
+      </select>
+      <input type="file" id="file" accept="audio/*" hidden>
+    </div>
+    <p class="small muted" id="source-help"></p>
+  </div>
+
+  <div class="card">
+    <b>2. Enregistrement</b>
+    <div class="row" style="margin-top:8px">
+      <label class="small muted">Nom du candidat (aide à bien l'écrire)
+        <input id="candidat" placeholder="Prénom Nom" style="margin-left:6px;background:#0f1420;color:var(--text);border:1px solid var(--border);border-radius:8px;padding:5px 8px">
+      </label>
+    </div>
+    <div class="row" style="margin-top:8px">
+      <button id="start" class="primary">● Démarrer</button>
+      <button id="stop" disabled>■ Arrêter et transcrire</button>
+      <span id="time" class="muted">0:00</span>
+      <div class="vu"><div id="vu"></div></div>
+    </div>
+    <p class="small muted">Prévenez toujours les participants qu'ils sont enregistrés. Rien ne quitte ce PC : le son
+      est transcrit sur votre carte graphique.</p>
+  </div>
+
+  <div class="card">
+    <b>3. Transcription</b> <span id="status" class="muted small"></span>
+    <div class="bar"><div id="bar"></div></div>
+    <div class="row" style="margin-top:10px">
+      <button id="copy" disabled>Copier pour Google Docs</button>
+      <span id="stats" class="small muted"></span>
+    </div>
+    <div id="out" style="margin-top:10px"></div>
+  </div>
+</main>
+
+<script type="module">
+// ----------------------------------------------------------------------------------------- réglages
+// Même logique que la passe finale de Scribo : enregistrement seul, transcription à l'arrêt, découpe aux silences,
+// passages silencieux ignorés (Whisper y invente du texte), amorce + corrections du lexique, filtre d'hallucinations.
+import { pipeline, env } from "https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.7.1";
+
+const RATE = 16000;
+const MODELE = new URLSearchParams(location.search).get("modele") || "onnx-community/whisper-large-v3-turbo";
+const MAX_PIECE_S = 28;          // fenêtre de Whisper : 30 s
+const $ = (id) => document.getElementById(id);
+const status = (t, cls = "") => { $("status").textContent = t; $("status").className = "small " + (cls || "muted"); };
+const bar = (f) => { $("bar").style.width = `${Math.round(f * 100)}%`; };
+
+let CONF = { amorce: "", remplacements: [], hallucinations: [] };
+try { CONF = await (await fetch("config.json")).json(); } catch (e) { /* page sans vocabulaire : Whisper seul */ }
+const HALLU = CONF.hallucinations.length ? new RegExp(CONF.hallucinations.join("|"), "i") : null;
+const REMPL = CONF.remplacements.map(([v, c]) => [new RegExp(`(?<![\\p{L}\\d])${v.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\p{L}\\d])`, "giu"), c]);
+
+// ----------------------------------------------------------------------------------------- capture
+let ctx = null, chunks = [], stream = null, t0 = 0, timer = null;
+
+$("source").onchange = () => {
+  $("source-help").textContent = $("source").value === "systeme"
+    ? "Chrome demande quoi partager : choisissez « Écran entier » et cochez « Partager l'audio du système ». " +
+      "Tout le son du PC est capté (coupez la musique). Votre propre micro ne l'est pas."
+    : "Pour tester : choisissez un fichier audio (FLAC, WAV, MP3…).";
+};
+$("source").onchange();
+
+// La transcription a besoin de la carte graphique (WebGPU). Sans accélération matérielle, Chrome dessine « en
+// logiciel » et ne donne aucun accès à la carte : on le dit tout de suite, avec la marche à suivre.
+const GPU_MSG = "Votre navigateur n'utilise pas la carte graphique. Dans Chrome : Paramètres > Système > activez " +
+  "« Utiliser l'accélération graphique si disponible », puis relancez Chrome. (Chrome ou Edge récents uniquement.)";
+async function gpuOk() {
+  try { return !!(navigator.gpu && await navigator.gpu.requestAdapter({ powerPreference: "high-performance" })); }
+  catch (e) { return false; }
+}
+gpuOk().then((ok) => { if (!ok) { $("gpu-warn").hidden = false; $("gpu-warn").textContent = "⚠ " + GPU_MSG; } });
+
+async function openSource() {
+  const s = await navigator.mediaDevices.getDisplayMedia({
+    video: true, systemAudio: "include",
+    audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false, suppressLocalAudioPlayback: false } });
+  s.getVideoTracks().forEach((t) => t.stop());          // seul le son nous intéresse
+  if (!s.getAudioTracks().length) throw new Error("Aucun son partagé : cochez « Partager l'audio du système ».");
+  return s;
+}
+
+async function startRecording() {
+  stream = await openSource();
+  ctx = new AudioContext({ sampleRate: RATE });         // Chrome rééchantillonne à 16 kHz
+  const src = ctx.createMediaStreamSource(stream);
+  const worklet = `registerProcessor("rec", class extends AudioWorkletProcessor {
+      process(inputs) { const ch = inputs[0]; if (ch && ch.length) {
+        const n = ch[0].length, m = new Float32Array(n);
+        for (let c = 0; c < ch.length; c++) for (let i = 0; i < n; i++) m[i] += ch[c][i] / ch.length;
+        this.port.postMessage(m, [m.buffer]); } return true; } });`;
+  await ctx.audioWorklet.addModule(URL.createObjectURL(new Blob([worklet], { type: "application/javascript" })));
+  const node = new AudioWorkletNode(ctx, "rec");
+  chunks = [];
+  node.port.onmessage = (e) => {
+    chunks.push(e.data);
+    let p = 0; for (const x of e.data) p = Math.max(p, Math.abs(x));
+    $("vu").style.width = `${Math.min(100, p * 140)}%`;
+  };
+  src.connect(node);                                    // pas relié aux haut-parleurs : aucun écho
+  stream.getAudioTracks()[0].onended = () => stop();
+  t0 = Date.now();
+  timer = setInterval(() => { const s = Math.round((Date.now() - t0) / 1000);
+    $("time").textContent = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; }, 500);
+}
+
+function collect() {
+  const n = chunks.reduce((a, c) => a + c.length, 0), out = new Float32Array(n);
+  let o = 0; for (const c of chunks) { out.set(c, o); o += c.length; }
+  chunks = [];
+  return out;
+}
+
+async function decodeFile(file) {
+  const ac = new AudioContext({ sampleRate: RATE });
+  const buf = await ac.decodeAudioData(await file.arrayBuffer());
+  const n = buf.length, out = new Float32Array(n);
+  for (let c = 0; c < buf.numberOfChannels; c++) { const d = buf.getChannelData(c); for (let i = 0; i < n; i++) out[i] += d[i] / buf.numberOfChannels; }
+  ac.close();
+  return out;
+}
+
+// ----------------------------------------------------------------------------------------- découpe aux silences
+// Trames de 30 ms ; seuil = bruit de fond (20e centile) + 12 dB, au moins -50 dBFS. Parole fusionnée si la pause
+// est courte (< 0,6 s), marge de 0,2 s, morceaux de 28 s au plus coupés au point le plus calme.
+function speechPieces(audio) {
+  const hop = Math.round(RATE * 0.03), nf = Math.floor(audio.length / hop), db = new Float32Array(nf);
+  for (let f = 0; f < nf; f++) { let s = 0; for (let i = f * hop; i < (f + 1) * hop; i++) s += audio[i] * audio[i];
+    db[f] = 10 * Math.log10(s / hop + 1e-10); }
+  const sorted = Float32Array.from(db).sort(), floor = sorted[Math.floor(nf * 0.2)] ?? -90;
+  const thr = Math.max(floor + 12, -50);
+  const regions = [];
+  let cur = null;
+  for (let f = 0; f < nf; f++) {
+    if (db[f] > thr) { if (cur && f - cur[1] <= 20) cur[1] = f; else { if (cur) regions.push(cur); cur = [f, f]; } }
+  }
+  if (cur) regions.push(cur);
+  const pieces = [], pad = Math.round(0.2 / 0.03), maxF = Math.round(MAX_PIECE_S / 0.03);
+  for (let [a, b] of regions) {
+    if ((b - a) * 0.03 < 0.3) continue;                 // clic, souffle
+    a = Math.max(0, a - pad); b = Math.min(nf - 1, b + pad);
+    while (b - a > maxF) {                               // trop long : coupe au plus calme du dernier tiers
+      let cut = a + maxF, best = Infinity;
+      for (let f = a + Math.round(maxF * 0.6); f <= a + maxF; f++) if (db[f] < best) { best = db[f]; cut = f; }
+      pieces.push([a, cut]); a = cut;
+    }
+    pieces.push([a, b]);
+  }
+  // fusionne les petits morceaux voisins (contexte pour Whisper) sans dépasser 28 s
+  const merged = [];
+  for (const p of pieces) {
+    const last = merged[merged.length - 1];
+    if (last && p[1] - last[0] <= maxF && p[0] - last[1] <= Math.round(1.5 / 0.03)) last[1] = p[1]; else merged.push([...p]);
+  }
+  return merged.map(([a, b]) => [a * hop, Math.min(audio.length, (b + 1) * hop)]);
+}
+
+// ----------------------------------------------------------------------------------------- transcription
+let asr = null;
+async function loadModel() {
+  if (asr) return asr;
+  if (!(await gpuOk())) throw new Error(GPU_MSG);
+  const files = {};
+  status("Chargement du modèle (environ 1 Go la première fois, gardé ensuite par le navigateur)…");
+  asr = await pipeline("automatic-speech-recognition", MODELE, {
+    device: "webgpu", dtype: { encoder_model: "fp16", decoder_model_merged: "q4" },
+    progress_callback: (p) => {
+      if (p.status === "progress" && p.total) { files[p.file] = [p.loaded, p.total];
+        const [l, t] = Object.values(files).reduce((a, [x, y]) => [a[0] + x, a[1] + y], [0, 0]); bar(l / t); }
+    } });
+  return asr;
+}
+
+// Correction approchée (comme Scribo) : un mot proche d'une forme du vocabulaire (lexique + sigles et noms propres
+// des documents) est remplacé par elle (« LSPDI » -> LSPD, « Noos » -> NOOSE). Jamais un mot français courant.
+const norm = (w) => w.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
+const COMMON = new Set((CONF.mots_courants || []).map(norm));
+const VOCAB = new Map((CONF.vocabulaire || []).filter((v) => !/\s/.test(v)).map((v) => [norm(v).replace(/-/g, ""), v]));
+function similarity(a, b) {
+  const m = a.length, n = b.length, d = Array.from({ length: m + 1 }, (_, i) => [i, ...Array(n).fill(0)]);
+  for (let j = 1; j <= n; j++) d[0][j] = j;
+  for (let i = 1; i <= m; i++) for (let j = 1; j <= n; j++)
+    d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+  return 1 - d[m][n] / Math.max(m, n);
+}
+function fuzzy(text) {
+  return text.replace(/[\p{L}\d][\p{L}\d-]*/gu, (w) => {
+    const k = norm(w).replace(/-/g, "");
+    if (k.length < 3) return w;
+    if (VOCAB.has(k)) return VOCAB.get(k);                 // bonne forme, bonne casse (« noose » -> NOOSE)
+    // sigle amputé de sa première lettre par Whisper (« SPD » pour LSPD) : le seul sigle connu qui finit ainsi
+    if (/^[A-Z]{3,6}$/.test(w)) {
+      const full = [...VOCAB.values()].filter((v) => /^[A-Z0-9-]+$/.test(v) && v.length - w.length <= 2 && v.endsWith(w));
+      if (full.length === 1) return full[0];
+    }
+    if (k.length < 4 || COMMON.has(norm(w)) || /^\d/.test(k)) return w;
+    let best = null, score = 0;
+    for (const [v, form] of VOCAB) {
+      if (v[0] !== k[0] || Math.abs(v.length - k.length) > 2) continue;
+      const s = similarity(k, v);
+      if (s > score) { score = s; best = form; }
+    }
+    return best && score >= (k.length >= 5 ? 0.8 : 0.75) ? best : w;
+  });
+}
+
+function clean(text) {
+  let t = text.trim();
+  if (!t || (HALLU && HALLU.test(t))) return "";
+  const w = t.toLowerCase().split(/\s+/);
+  if (w.length >= 8 && new Set(w).size <= 2) return "";      // « le le le le… »
+  for (const [rx, c] of REMPL) t = t.replace(rx, c);
+  return fuzzy(t);
+}
+
+// Amorce de Whisper (vocabulaire, hésitations) : la bibliothèque n'applique pas `prompt_ids`, on construit donc le
+// début du décodeur comme Whisper le fait : <|startofprev|> amorce <|startoftranscript|><|fr|><|transcribe|>…
+let HEAD = null;
+function decoderHead() {
+  if (HEAD) return HEAD;
+  const tk = asr.tokenizer, id = (t) => tk.model.tokens_to_ids.get(t);
+  const cand = $("candidat").value.trim();
+  for (const part of cand.split(/\s+/).filter((p) => p.length > 2)) VOCAB.set(norm(part), part);
+  const amorce = ((cand ? `Entretien de ${cand}. ` : "") + (CONF.amorce || "")).trim();
+  const prompt = amorce ? tk.encode(" " + amorce, { add_special_tokens: false }).slice(0, 220) : [];
+  HEAD = [...(prompt.length ? [id("<|startofprev|>"), ...prompt] : []),
+          id("<|startoftranscript|>"), id("<|fr|>"), id("<|transcribe|>"), id("<|notimestamps|>")];
+  return HEAD;
+}
+async function transcribePiece(piece) {
+  const head = decoderHead();
+  const feats = await asr.processor(piece);
+  const out = await asr.model.generate({ ...feats, decoder_input_ids: [head], max_new_tokens: 440 - head.length });
+  const ids = Array.from(out.tolist()[0]).map(Number).slice(head.length);
+  return asr.tokenizer.decode(ids, { skip_special_tokens: true });
+}
+
+const fmt = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
+let RESULT = [];
+
+async function transcribe(audio) {
+  $("out").innerHTML = ""; $("copy").disabled = true; RESULT = [];
+  HEAD = null;                                          // amorce recalculée (nom du candidat)
+  const total = audio.length / RATE;
+  await loadModel();
+  const pieces = speechPieces(audio);
+  const speech = pieces.reduce((a, [x, y]) => a + (y - x), 0) / RATE;
+  status(`Transcription : ${pieces.length} passages, ${fmt(speech)} de parole sur ${fmt(total)}…`);
+  bar(0);
+  const tStart = performance.now();
+  for (let k = 0; k < pieces.length; k++) {
+    const [a, b] = pieces[k];
+    let text = clean(await transcribePiece(audio.subarray(a, b)));
+    if (CONF.amorce && text.includes(CONF.amorce.slice(0, 30))) text = "";   // amorce recrachée
+    if (text) {
+      RESULT.push({ t: a / RATE, text });
+      const d = document.createElement("div"); d.className = "seg";
+      d.innerHTML = `<span class="t">${fmt(a / RATE)}</span><span></span>`;
+      d.lastChild.textContent = text;
+      $("out").appendChild(d);
+    }
+    bar((k + 1) / pieces.length);
+  }
+  const dt = (performance.now() - tStart) / 1000;
+  status(`Terminé en ${Math.round(dt)} s.`, "small");
+  $("stats").textContent = `${fmt(total)} d'audio, ${fmt(speech)} de parole, transcrit en ${Math.round(dt)} s (×${(total / dt).toFixed(1)})`;
+  $("copy").disabled = !RESULT.length;
+  window.SCRIBO_RESULTAT = { duree_s: total, parole_s: speech, calcul_s: dt, segments: RESULT };
+}
+
+// ----------------------------------------------------------------------------------------- interface
+async function stop() {
+  if (!ctx) return;
+  clearInterval(timer);
+  stream.getTracks().forEach((t) => t.stop());
+  await ctx.close(); ctx = null;
+  $("start").disabled = false; $("stop").disabled = true; $("vu").style.width = "0";
+  try { await transcribe(collect()); } catch (e) { status("✖ " + e.message, "err"); }
+}
+
+$("start").onclick = async () => {
+  try {
+    if ($("source").value === "fichier") { $("file").click(); return; }
+    await startRecording();
+    $("start").disabled = true; $("stop").disabled = false;
+    status("Enregistrement… la transcription se fera à l'arrêt.");
+  } catch (e) { status("✖ " + e.message, "err"); }
+};
+$("stop").onclick = stop;
+$("file").onchange = async () => {
+  const f = $("file").files[0]; if (!f) return;
+  try { status("Lecture du fichier…"); await transcribe(await decodeFile(f)); } catch (e) { status("✖ " + e.message, "err"); }
+};
+// essais (console) : fonctions de la page
+window.SCRIBO = { loadModel, decodeFile, speechPieces, clean, fuzzy };
+// test : ?audio=chemin.flac transcrit directement un fichier servi à côté de la page
+$("candidat").value = new URLSearchParams(location.search).get("candidat") || "";
+const test = new URLSearchParams(location.search).get("audio");
+if (test) {
+  window.SCRIBO_TEST = (async () => {
+    status("Lecture du fichier de test…");
+    const blob = await (await fetch(test)).blob();
+    await transcribe(await decodeFile(blob));
+  })().catch((e) => status("✖ " + e.message, "err"));
+}
+$("copy").onclick = async () => {
+  const html = RESULT.map((s) => `<p><span style="color:#525c6e">${fmt(s.t)}</span> ${s.text.replace(/</g, "&lt;")}</p>`).join("");
+  const txt = RESULT.map((s) => `${fmt(s.t)} ${s.text}`).join("\n");
+  await navigator.clipboard.write([new ClipboardItem({ "text/html": new Blob([html], { type: "text/html" }),
+                                                       "text/plain": new Blob([txt], { type: "text/plain" }) })]);
+  status("Copié : collez dans Google Docs (Ctrl+V).", "small");
+};
+</script>
+</body>
+</html>
