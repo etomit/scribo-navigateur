@@ -31,6 +31,7 @@
 <main>
   <h1><span>Scribo</span> navigateur — transcript d'entretien</h1>
   <div id="gpu-warn" class="card" hidden style="border-color: var(--bad)"></div>
+  <div id="doc-info" class="card small" hidden style="border-color: var(--ok)"></div>
 
   <div class="card">
     <b>1. Source du son</b>
@@ -306,6 +307,36 @@ async function transcribe(audio) {
   $("stats").textContent = `${fmt(total)} d'audio, ${fmt(speech)} de parole, transcrit en ${Math.round(dt)} s (×${(total / dt).toFixed(1)})`;
   $("copy").disabled = !RESULT.length;
   window.SCRIBO_RESULTAT = { duree_s: total, parole_s: speech, calcul_s: dt, segments: RESULT };
+  if (DOC && RESULT.length) sendToDoc();
+}
+
+// ----------------------------------------------------------------------------------------- lien avec Google Docs
+// Fenêtre ouverte par le panneau « Scribo » d'un Google Doc (Google interdit le son dans ce panneau) : le panneau
+// envoie le vocabulaire PRIVÉ (noms des agents, noms propres des documents : stockés dans le script du document,
+// jamais sur ce site), et reçoit le transcript à la fin pour l'écrire dans le document.
+const DOC = window.opener && new URLSearchParams(location.search).has("doc") ? window.opener : null;
+function sendToDoc() {
+  DOC.postMessage({ type: "scribo-transcript", candidat: $("candidat").value.trim(),
+                    segments: RESULT.map((s) => ({ t: fmt(s.t), text: s.text })) }, "*");
+  status("Envoi dans le Google Doc…", "small");
+}
+window.addEventListener("message", (e) => {
+  if (!DOC || e.source !== DOC || !e.data) return;
+  if (e.data.type === "scribo-config") {
+    if (e.data.amorce) CONF.amorce = e.data.amorce;
+    for (const v of e.data.vocabulaire || []) if (!/\s/.test(v)) VOCAB.set(norm(v).replace(/-/g, ""), v);
+    HEAD = null;
+    $("doc-info").textContent = `Relié au Google Doc : vocabulaire de Scribo chargé (${(e.data.vocabulaire || []).length} termes en plus). ` +
+      "Le transcript y sera écrit à la fin.";
+  }
+  if (e.data.type === "scribo-recu") {
+    status(`✔ ${e.data.n} passages écrits dans le Google Doc. Vous pouvez fermer cette fenêtre.`, "small");
+  }
+});
+if (DOC) {
+  $("doc-info").hidden = false;
+  $("doc-info").textContent = "Relié au Google Doc : le transcript y sera écrit à la fin.";
+  DOC.postMessage({ type: "scribo-pret" }, "*");
 }
 
 // ----------------------------------------------------------------------------------------- interface
@@ -332,7 +363,7 @@ $("file").onchange = async () => {
   try { status("Lecture du fichier…"); await transcribe(await decodeFile(f)); } catch (e) { status("✖ " + e.message, "err"); }
 };
 // essais (console) : fonctions de la page
-window.SCRIBO = { loadModel, decodeFile, speechPieces, clean, fuzzy };
+window.SCRIBO = { loadModel, decodeFile, speechPieces, clean, fuzzy, sendToDoc, setResult: (r) => { RESULT = r; } };
 // test : ?audio=chemin.flac transcrit directement un fichier servi à côté de la page
 $("candidat").value = new URLSearchParams(location.search).get("candidat") || "";
 const test = new URLSearchParams(location.search).get("audio");
