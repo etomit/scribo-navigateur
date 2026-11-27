@@ -25,6 +25,12 @@
   .vu > div { height: 100%; width: 0; background: var(--ok); }
   #out .seg { display: flex; gap: 10px; padding: 3px 0; } #out .t { color: var(--muted); font-variant-numeric: tabular-nums; min-width: 44px; }
   .err { color: var(--bad); }
+  /* fenêtre ouverte depuis Google Docs : simple interrupteur, tout le reste s'affiche dans le panneau du document */
+  body.compact main { padding: 8px; }
+  body.compact h1, body.compact #c-source, body.compact #cand-row, body.compact #c-rec p, body.compact #c-trans .row,
+  body.compact #out, body.compact #c-trans b, body.compact #stop { display: none; }
+  body.compact .card { padding: 10px 12px; margin-bottom: 8px; }
+  body.compact #start { font-size: 16px; padding: 10px 18px; }
 </style>
 </head>
 <body>
@@ -33,7 +39,7 @@
   <div id="gpu-warn" class="card" hidden style="border-color: var(--bad)"></div>
   <div id="doc-info" class="card small" hidden style="border-color: var(--ok)"></div>
 
-  <div class="card">
+  <div class="card" id="c-source">
     <b>1. Source du son</b>
     <div class="row" style="margin-top:8px">
       <select id="source">
@@ -45,9 +51,9 @@
     <p class="small muted" id="source-help"></p>
   </div>
 
-  <div class="card">
+  <div class="card" id="c-rec">
     <b>2. Enregistrement</b>
-    <div class="row" style="margin-top:8px">
+    <div class="row" style="margin-top:8px" id="cand-row">
       <label class="small muted">Nom du candidat (aide à bien l'écrire)
         <input id="candidat" placeholder="Prénom Nom" style="margin-left:6px;background:#0f1420;color:var(--text);border:1px solid var(--border);border-radius:8px;padding:5px 8px">
       </label>
@@ -62,7 +68,7 @@
       est transcrit sur votre carte graphique.</p>
   </div>
 
-  <div class="card">
+  <div class="card" id="c-trans">
     <b>3. Transcription</b> <span id="status" class="muted small"></span>
     <div class="bar"><div id="bar"></div></div>
     <div class="row" style="margin-top:10px">
@@ -83,8 +89,10 @@ const RATE = 16000;
 const MODELE = new URLSearchParams(location.search).get("modele") || "onnx-community/whisper-large-v3-turbo";
 const MAX_PIECE_S = 28;          // fenêtre de Whisper : 30 s
 const $ = (id) => document.getElementById(id);
-const status = (t, cls = "") => { $("status").textContent = t; $("status").className = "small " + (cls || "muted"); };
-const bar = (f) => { $("bar").style.width = `${Math.round(f * 100)}%`; };
+let NOTIFY = null;               // fenêtre ouverte depuis Google Docs : l'état est aussi affiché dans le panneau
+const status = (t, cls = "") => { $("status").textContent = t; $("status").className = "small " + (cls || "muted");
+                                  if (NOTIFY) NOTIFY({ texte: t, erreur: cls === "err" }); };
+const bar = (f) => { $("bar").style.width = `${Math.round(f * 100)}%`; if (NOTIFY) NOTIFY({ progression: f }); };
 
 let CONF = { amorce: "", remplacements: [], hallucinations: [] };
 try { CONF = await (await fetch("config.json")).json(); } catch (e) { /* page sans vocabulaire : Whisper seul */ }
@@ -142,7 +150,8 @@ async function startRecording() {
   stream.getAudioTracks()[0].onended = () => stop();
   t0 = Date.now();
   timer = setInterval(() => { const s = Math.round((Date.now() - t0) / 1000);
-    $("time").textContent = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; }, 500);
+    $("time").textContent = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+    if (NOTIFY) NOTIFY({ enregistrement: true, duree: $("time").textContent }); }, 1000);
 }
 
 function collect() {
@@ -329,14 +338,25 @@ window.addEventListener("message", (e) => {
     $("doc-info").textContent = `Relié au Google Doc : vocabulaire de Scribo chargé (${(e.data.vocabulaire || []).length} termes en plus). ` +
       "Le transcript y sera écrit à la fin.";
   }
+  if (e.data.type === "scribo-config" || e.data.type === "scribo-candidat") {
+    if (typeof e.data.candidat === "string") $("candidat").value = e.data.candidat;
+  }
+  if (e.data.type === "scribo-stop") stop();                // « Arrêter et transcrire » cliqué dans le panneau
   if (e.data.type === "scribo-recu") {
     status(`✔ ${e.data.n} passages écrits dans le Google Doc. Vous pouvez fermer cette fenêtre.`, "small");
   }
 });
 if (DOC) {
+  document.body.classList.add("compact");
+  $("source").value = "systeme";
   $("doc-info").hidden = false;
   $("doc-info").textContent = "Relié au Google Doc : le transcript y sera écrit à la fin.";
+  NOTIFY = (d) => DOC.postMessage(Object.assign({ type: "scribo-etat" }, d), "*");
   DOC.postMessage({ type: "scribo-pret" }, "*");
+  // le modèle se prépare dès l'ouverture : la transcription démarre aussitôt l'enregistrement arrêté
+  gpuOk().then((ok) => ok ? loadModel().then(() => status("Prêt : cliquez sur « Démarrer » dans cette petite fenêtre."))
+                          : status("✖ " + GPU_MSG, "err"))
+         .catch((err) => status("✖ " + err.message, "err"));
 }
 
 // ----------------------------------------------------------------------------------------- interface
@@ -346,6 +366,7 @@ async function stop() {
   stream.getTracks().forEach((t) => t.stop());
   await ctx.close(); ctx = null;
   $("start").disabled = false; $("stop").disabled = true; $("vu").style.width = "0";
+  if (NOTIFY) NOTIFY({ enregistrement: false });
   try { await transcribe(collect()); } catch (e) { status("✖ " + e.message, "err"); }
 }
 
