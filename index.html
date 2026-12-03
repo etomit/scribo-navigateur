@@ -3,7 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Scribo navigateur</title>
+<title>Scribo navigateur — transcription de réunions 100 % locale</title>
+<meta name="description" content="Transcrivez vos réunions et entretiens dans le navigateur, sans rien installer : Whisper tourne sur votre carte graphique (WebGPU), rien ne quitte votre PC.">
 <style>
   :root { --bg: #0f1420; --card: #171e2d; --text: #e6e9f0; --muted: #8e98ab; --accent: #e8b931; --border: #283247;
           --ok: #34d399; --bad: #f87171; }
@@ -35,7 +36,7 @@
 </head>
 <body>
 <main>
-  <h1><span>Scribo</span> navigateur — transcript d'entretien</h1>
+  <h1><span>Scribo</span> navigateur — transcription de réunion et d'entretien</h1>
   <div id="gpu-warn" class="card" hidden style="border-color: var(--bad)"></div>
   <div id="doc-info" class="card small" hidden style="border-color: var(--ok)"></div>
 
@@ -54,7 +55,7 @@
   <div class="card" id="c-rec">
     <b>2. Enregistrement</b>
     <div class="row" style="margin-top:8px" id="cand-row">
-      <label class="small muted">Nom du candidat (aide à bien l'écrire)
+      <label class="small muted">Nom de la personne interviewée, facultatif (aide à bien l'écrire)
         <input id="candidat" placeholder="Prénom Nom" style="margin-left:6px;background:#0f1420;color:var(--text);border:1px solid var(--border);border-radius:8px;padding:5px 8px">
       </label>
     </div>
@@ -222,7 +223,7 @@ async function loadModel() {
 }
 
 // Correction approchée (comme Scribo) : un mot proche d'une forme du vocabulaire (lexique + sigles et noms propres
-// des documents) est remplacé par elle (« LSPDI » -> LSPD, « Noos » -> NOOSE). Jamais un mot français courant.
+// des documents) est remplacé par elle (« KPIS » -> KPI, « Codire » -> CODIR). Jamais un mot français courant.
 const norm = (w) => w.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
 const COMMON = new Set((CONF.mots_courants || []).map(norm));
 const VOCAB = new Map((CONF.vocabulaire || []).filter((v) => !/\s/.test(v)).map((v) => [norm(v).replace(/-/g, ""), v]));
@@ -237,8 +238,8 @@ function fuzzy(text) {
   return text.replace(/[\p{L}\d][\p{L}\d-]*/gu, (w) => {
     const k = norm(w).replace(/-/g, "");
     if (k.length < 3) return w;
-    if (VOCAB.has(k)) return VOCAB.get(k);                 // bonne forme, bonne casse (« noose » -> NOOSE)
-    // sigle amputé de sa première lettre par Whisper (« SPD » pour LSPD) : le seul sigle connu qui finit ainsi
+    if (VOCAB.has(k)) return VOCAB.get(k);                 // bonne forme, bonne casse (« codir » -> CODIR)
+    // sigle amputé de sa première lettre par Whisper (« PI » pour KPI) : le seul sigle connu qui finit ainsi
     if (/^[A-Z]{3,6}$/.test(w)) {
       const full = [...VOCAB.values()].filter((v) => /^[A-Z0-9-]+$/.test(v) && v.length - w.length <= 2 && v.endsWith(w));
       if (full.length === 1) return full[0];
@@ -321,7 +322,7 @@ async function transcribe(audio) {
 
 // ----------------------------------------------------------------------------------------- lien avec Google Docs
 // Fenêtre ouverte par le panneau « Scribo » d'un Google Doc (Google interdit le son dans ce panneau) : le panneau
-// envoie le vocabulaire PRIVÉ (noms des agents, noms propres des documents : stockés dans le script du document,
+// envoie le vocabulaire PRIVÉ (noms des participants, noms propres des documents : stockés dans le script du document,
 // jamais sur ce site), et reçoit le transcript à la fin pour l'écrire dans le document.
 const DOC = window.opener && new URLSearchParams(location.search).has("doc") ? window.opener : null;
 function sendToDoc() {
