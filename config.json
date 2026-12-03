@@ -1,9 +1,29 @@
 {
- "amorce": "Réunion de travail en entreprise. Euh… alors, hum… je… je pense que, euh… voilà, enfin… CODIR, COMEX, KPI, OKR, ROI, RH, CSE, DSI, SLA, CRM, RGPD, CA, B2B, roadmap, backlog, sprint, onboarding.",
+ "amorce": "Réunions de travail d'une entreprise : comité de direction, suivi de projet, points d'équipe, entretiens. Euh… alors, hum… je… je pense que, euh… voilà, enfin… Termes : roadmap, backlog, sprint, daily, rétrospective, churn, onboarding. CODIR, KPI, COMEX, RH, OKR, ROI, CA, RGPD, CSE, DSI, SLA, CRM, DAF, EBITDA, B2B, DPO, CDI",
  "remplacements": [
+  [
+   "comité social et économique",
+   "CSE"
+  ],
+  [
+   "retour sur investissement",
+   "ROI"
+  ],
   [
    "comité de direction",
    "CODIR"
+  ],
+  [
+   "ressources humaines",
+   "RH"
+  ],
+  [
+   "chiffre d'affaires",
+   "CA"
+  ],
+  [
+   "feuille de route",
+   "roadmap"
   ],
   [
    "comité exécutif",
@@ -14,15 +34,155 @@
    "RGPD"
   ],
   [
-   "r g p d",
-   "RGPD"
+   "cé erre emme",
+   "CRM"
+  ],
+  [
+   "esse elle a",
+   "SLA"
+  ],
+  [
+   "on boarding",
+   "onboarding"
+  ],
+  [
+   "cé esse eu",
+   "CSE"
+  ],
+  [
+   "erre ache",
+   "RH"
+  ],
+  [
+   "dé esse i",
+   "DSI"
+  ],
+  [
+   "kéi pi aï",
+   "KPI"
+  ],
+  [
+   "o ka erre",
+   "OKR"
+  ],
+  [
+   "bi tou bi",
+   "B2B"
+  ],
+  [
+   "onbording",
+   "onboarding"
+  ],
+  [
+   "dé a èfe",
+   "DAF"
+  ],
+  [
+   "erre o i",
+   "ROI"
+  ],
+  [
+   "road map",
+   "roadmap"
+  ],
+  [
+   "back log",
+   "backlog"
+  ],
+  [
+   "i bit da",
+   "EBITDA"
+  ],
+  [
+   "bé to bé",
+   "B2B"
   ],
   [
    "ka pé i",
    "KPI"
   ],
   [
+   "sprinte",
+   "sprint"
+  ],
+  [
+   "r g p d",
+   "RGPD"
+  ],
+  [
+   "dé pé o",
+   "DPO"
+  ],
+  [
+   "cé dé i",
+   "CDI"
+  ],
+  [
+   "codire",
+   "CODIR"
+  ],
+  [
+   "co dir",
+   "CODIR"
+  ],
+  [
+   "comexe",
+   "COMEX"
+  ],
+  [
+   "co mex",
+   "COMEX"
+  ],
+  [
+   "oké ar",
+   "OKR"
+  ],
+  [
+   "rodmap",
+   "roadmap"
+  ],
+  [
+   "baklog",
+   "backlog"
+  ],
+  [
+   "dailie",
+   "daily"
+  ],
+  [
+   "ébitda",
+   "EBITDA"
+  ],
+  [
+   "b to b",
+   "B2B"
+  ],
+  [
+   "tchurn",
+   "churn"
+  ],
+  [
+   "cheurn",
+   "churn"
+  ],
+  [
+   "c s e",
+   "CSE"
+  ],
+  [
+   "d s i",
+   "DSI"
+  ],
+  [
+   "d a f",
+   "DAF"
+  ],
+  [
    "k p i",
+   "KPI"
+  ],
+  [
+   "képéi",
    "KPI"
   ],
   [
@@ -34,69 +194,44 @@
    "ROI"
   ],
   [
-   "cé erre emme",
-   "CRM"
+   "s l a",
+   "SLA"
+  ],
+  [
+   "rétro",
+   "rétrospective"
+  ],
+  [
+   "retro",
+   "rétrospective"
   ],
   [
    "c r m",
    "CRM"
   ],
   [
-   "esse elle a",
-   "SLA"
+   "d p o",
+   "DPO"
   ],
   [
-   "s l a",
-   "SLA"
+   "c d i",
+   "CDI"
   ],
   [
-   "cé esse eu",
-   "CSE"
+   "dèli",
+   "daily"
   ],
   [
-   "c s e",
-   "CSE"
+   "cé a",
+   "CA"
   ],
   [
-   "dé esse i",
-   "DSI"
-  ],
-  [
-   "d s i",
-   "DSI"
-  ],
-  [
-   "road map",
-   "roadmap"
-  ],
-  [
-   "back log",
-   "backlog"
-  ],
-  [
-   "on boarding",
-   "onboarding"
-  ],
-  [
-   "b to b",
-   "B2B"
-  ],
-  [
-   "bé to bé",
-   "B2B"
-  ],
-  [
-   "codire",
-   "CODIR"
-  ],
-  [
-   "comexe",
-   "COMEX"
+   "r h",
+   "RH"
   ]
  ],
  "vocabulaire": [
   "B2B",
-  "CA",
   "CDI",
   "CODIR",
   "COMEX",
@@ -109,7 +244,6 @@
   "KPI",
   "OKR",
   "RGPD",
-  "RH",
   "ROI",
   "SLA",
   "backlog",
